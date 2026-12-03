@@ -39,10 +39,14 @@ export async function login(baseUrl: string, email: string, password: string): P
   return data;
 }
 
+// Either signed straight in (token + user), or — for an allowlisted teacher —
+// waiting on the emailed link (verificationRequired, no token).
 export interface SignupResult {
-  verificationRequired: true;
+  verificationRequired: boolean;
   email: string;
   emailWarning?: string;
+  token?: string;
+  user?: UserProfile;
 }
 
 export async function signup(

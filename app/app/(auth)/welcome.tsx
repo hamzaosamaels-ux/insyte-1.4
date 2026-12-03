@@ -69,8 +69,10 @@ export default function Welcome() {
     try {
       if (mode === "signup") {
         const result = await signup(name.trim(), email.trim(), role, password);
-        setPendingEmail(result.email);
-        if (result.emailWarning) setError(result.emailWarning);
+        if (!result.signedIn) {
+          setPendingEmail(result.email);
+          if (result.emailWarning) setError(result.emailWarning);
+        }
       } else {
         await login(email.trim(), password);
       }

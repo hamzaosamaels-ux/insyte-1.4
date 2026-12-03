@@ -42,6 +42,9 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
     const added: Attachment[] = [];
     for (const file of Array.from(files)) {
       try {
+        // Same cap as the server (MAX_UPLOAD_BYTES); checked here so a big
+        // file gets a clear message instead of an HTML 413 page.
+        if (file.size > 3 * 1024 * 1024) throw new Error(`${file.name}: file too large. Maximum size is 3MB.`);
         const dataUrl: string = await new Promise((resolve, reject) => {
           const reader = new FileReader();
           reader.onload = () => resolve(String(reader.result));
@@ -53,7 +56,7 @@ export const AttachmentPicker: React.FC<AttachmentPickerProps> = ({
           headers: authHeaders(true),
           body: JSON.stringify({ filename: file.name, dataUrl })
         });
-        const data = await res.json();
+        const data = await res.json().catch(() => ({}));
         // An upload that fails must say so — never look like it worked.
         if (!res.ok || !data.attachment) throw new Error(data.error || "Upload failed.");
         added.push(data.attachment);
