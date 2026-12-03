@@ -33,9 +33,9 @@ Pick other skills by what the task actually is, without being asked by name:
 | Service | What it is | Reachable from a session? |
 |---|---|---|
 | GitHub `hamzaosamaels-ux/insyte-1.4` | Source. **Public** — never commit secrets or a list of known weaknesses | Yes — git, and the API unauthenticated |
-| Railway | Runs the backend (`website/server.ts`). Holds every secret | **No dashboard access.** Behaviour is observable only via `/api/health` |
-| Vercel | Serves the frontend. Root Directory = `website` | **No dashboard access.** Observable via the live URL + commit status |
-| Supabase | The database. Service key lives only in Railway | **No credentials.** SQL must be run by the user in their SQL editor |
+| Vercel | Serves the frontend AND the backend (`api/index.ts` wraps `website/server.ts`). Builds from the repo root: the root `vercel.json` is the one that counts | **No dashboard access.** Observable via the live URL, `/api/health` + commit status |
+| Railway | Older second copy of the backend on the same database (`...-a1bc1d5a.up.railway.app`), email off. Only old app builds still call it | **No dashboard access.** Observable via its `/api/health` |
+| Supabase | The database. Service key lives in Vercel and Railway | **No credentials.** SQL must be run by the user in their SQL editor |
 | Brevo | Sends signup/verification email | **No access.** Observable via `emailEnabled` on `/api/health` |
 
 Practical consequence: anything requiring a dashboard login, an API key, or a
@@ -45,7 +45,7 @@ guessing — and give the exact steps or SQL rather than a vague instruction.
 Live checks that work with no credentials:
 
 ```bash
-curl -s https://insyte-14-production.up.railway.app/api/health
+curl -s https://insyte-1-4.vercel.app/api/health
 curl -s "https://api.github.com/repos/hamzaosamaels-ux/insyte-1.4/commits/main/status"
 ```
 
@@ -86,7 +86,7 @@ the deployed website build.
 
 ```
 website/   Vite + React frontend AND the Express backend (server.ts)
-           -> Vercel (frontend) + Railway (backend). Root Directory = "website"
+           -> Vercel (both; see root vercel.json + api/index.ts). Railway = legacy copy
 app/       Expo / React Native app (SDK 57)
 packages/  shared/ — types, translations, api, auth, storage. Used by both.
 bot/       Read-only Telegram status bot. No DB access, no write path.

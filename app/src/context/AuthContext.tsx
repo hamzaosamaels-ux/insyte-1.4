@@ -22,7 +22,7 @@ interface AuthContextValue {
   setCurrentUser: (u: UserProfile | null) => void;
   booting: boolean; // true while checking for a stored session on cold start
   login: (email: string, password: string) => Promise<void>; // throws VerificationRequiredError
-  signup: (name: string, email: string, role: "student" | "teacher", password: string) => Promise<{ email: string; emailWarning?: string }>;
+  signup: (name: string, email: string, role: "student" | "teacher", password: string) => Promise<{ email: string; emailWarning?: string; signedIn: boolean }>;
   logout: () => Promise<void>;
   verifyEmail: (token: string) => Promise<void>; // throws VerifyLinkError
   resendVerification: (email: string) => Promise<string>;
@@ -83,8 +83,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signup = async (name: string, email: string, role: "student" | "teacher", password: string) => {
     const result = await sharedSignup(API_BASE, name, email, role, password);
-    // No token yet by design — account isn't usable until the email link is tapped.
-    return { email: result.email, emailWarning: result.emailWarning };
+    // Most accounts are signed straight in. Only an allowlisted teacher gets no
+    // token until the emailed link is tapped.
+    if (result.token && result.user) {
+      await nativeStorage.setToken(result.token);
+      setCurrentUser(result.user);
+      return { email: result.email, signedIn: true };
+    }
+    return { email: result.email, emailWarning: result.emailWarning, signedIn: false };
   };
 
   const logout = async () => {

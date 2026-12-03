@@ -1116,7 +1116,9 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(express.json());
+// The default 100kb limit silently rejected every attachment over ~73KB.
+// 4.5mb is also Vercel's own ceiling for a request body.
+app.use(express.json({ limit: "4.5mb" }));
 app.set("trust proxy", 1);
 
 app.use("/api/", makeRateLimiter(5 * 60 * 1000, 300, "API"));
@@ -1132,11 +1134,14 @@ app.use("/api/forgot-password", forgotPasswordLimiter);
 const storeInitPromise = initStore();
 readDb();
 
-// More than one copy of this server can be running (serverless), each with
-// its own memory. So there: re-read the database before anything that writes,
-// or when this copy is a few seconds old or doesn't know the caller's session,
-// and hold each response until its save has reached the database.
-const SERVERLESS = !!process.env.VERCEL;
+// More than one copy of this server can be running, each with its own memory:
+// serverless instances, and a long-running host (Railway) next to them on the
+// same database. Gating this on Vercel once left Railway serving its boot-time
+// copy forever: accounts made on the web couldn't sign in on mobile, and its
+// stale profile rows overwrote XP earned elsewhere. So always: re-read the
+// database before anything that writes, or when this copy is a few seconds old
+// or doesn't know the caller's session, and hold each response until its save
+// has reached the database.
 app.use("/api/", async (req: any, res: any, next: any) => {
   if (!supabaseEnabled()) return next();
   if (!supabaseReady) await storeInitPromise;
@@ -1147,16 +1152,14 @@ app.use("/api/", async (req: any, res: any, next: any) => {
     res.setHeader("Retry-After", "15");
     return res.status(503).json({ error: "Server is still starting up. Try again in a moment.", starting: true });
   }
-  if (SERVERLESS) {
-    const token = String(req.headers["x-auth-token"] || "");
-    const unknownSession = !!token && !memCache?.sessions?.[token];
-    if (req.method !== "GET" || unknownSession || Date.now() - loadedAt > 3000) await refreshStore();
-    const end = res.end.bind(res);
-    res.end = (...args: any[]) => {
-      Promise.all([...pendingPushes]).then(() => pendingSave).then(() => pendingSave).then(() => end(...args));
-      return res;
-    };
-  }
+  const token = String(req.headers["x-auth-token"] || "");
+  const unknownSession = !!token && !memCache?.sessions?.[token];
+  if (req.method !== "GET" || unknownSession || Date.now() - loadedAt > 3000) await refreshStore();
+  const end = res.end.bind(res);
+  res.end = (...args: any[]) => {
+    Promise.all([...pendingPushes]).then(() => pendingSave).then(() => pendingSave).then(() => end(...args));
+    return res;
+  };
   next();
 });
 
@@ -1245,10 +1248,17 @@ app.post("/api/signup", async (req, res) => {
   }
 
   const allowedTeachers = (process.env.TEACHER_EMAILS || "").split(",").map(e => e.trim().toLowerCase()).filter(Boolean);
-  if (role === "teacher" && allowedTeachers.length > 0) {
+  // The allowlist only means something if the address is proven: without the
+  // emailed link, anyone could type fake@school.edu and become a teacher.
+  const needsProof = role === "teacher" && allowedTeachers.length > 0;
+  if (needsProof) {
     const e = String(email).trim().toLowerCase();
     if (!allowedTeachers.some(a => (a.startsWith("@") ? e.endsWith(a) : e === a))) {
       return res.status(403).json({ error: "Teacher accounts are invite-only. Ask your school's Insyte admin to add your email." });
+    }
+    if (!emailEnabled()) {
+      console.error("[Insyte] Teacher sign-up refused: TEACHER_EMAILS is set but BREVO_API_KEY is not, so the address can't be verified.");
+      return res.status(503).json({ error: "Teacher sign-up needs email to be set up on the server. Ask your school's Insyte admin." });
     }
   }
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(email).trim())) {
@@ -1256,14 +1266,21 @@ app.post("/api/signup", async (req, res) => {
   }
 
   const db = readDb();
-  if (findUserByEmail(db, email)) {
+  const existing = findUserByEmail(db, email);
+  // An account nobody has verified yet doesn't lock its address: otherwise
+  // anyone could squat a teacher's email before they sign up.
+  if (existing && existing.emailVerified) {
     return res.status(409).json({ error: "An account with this email already exists. Log in instead." });
+  }
+  if (existing) {
+    db.students = db.students.filter(u => u.id !== existing.id);
+    db.teachers = db.teachers.filter(u => u.id !== existing.id);
   }
 
   const trimmedEmail = String(email).trim();
   const verificationToken = newToken();
   const newUser: UserProfile = {
-    id: `${role}-${Date.now()}`,
+    id: existing?.id ?? `${role}-${Date.now()}`,
     name: trimmedName,
     email: trimmedEmail,
     role,
@@ -1276,25 +1293,32 @@ app.post("/api/signup", async (req, res) => {
     lastActiveDate: todayStr(),
     readLessons: [],
     passwordHash: hashPassword(String(password)),
-    emailVerified: true,
-    verificationToken,
-    verificationTokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+    emailVerified: !needsProof,
+    ...(needsProof ? {
+      verificationToken,
+      verificationTokenExpiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString()
+    } : {})
   };
 
   if (role === "student") db.students.push(newUser);
   else db.teachers.push(newUser);
 
-  const token = newToken();
-  db.sessions[token] = { userId: newUser.id, issuedAt: Date.now() };
-  writeDb(db);
-
-  if (emailEnabled()) {
+  if (needsProof) {
+    // No session until the link is clicked; /api/verify-email signs them in.
+    writeDb(db);
+    let emailWarning: string | undefined;
     try {
       await sendVerificationEmail(trimmedEmail, newUser.name, `${ALLOWED_ORIGINS[0]}/?verify=${verificationToken}`);
     } catch (err) {
       console.error("[Insyte] Verification email send failed:", err);
+      emailWarning = "We couldn't send the verification email. Use \"resend\" to try again.";
     }
+    return res.status(201).json({ verificationRequired: true, email: trimmedEmail, ...(emailWarning ? { emailWarning } : {}) });
   }
+
+  const token = newToken();
+  db.sessions[token] = { userId: newUser.id, issuedAt: Date.now() };
+  writeDb(db);
 
   res.status(201).json({
     token,
@@ -1737,7 +1761,9 @@ app.post("/api/profile/avatar", async (req, res) => {
 });
 
 const BLOCKED_FILE_EXT = /\.(exe|bat|cmd|com|scr|msi|dll|sh|jar|app|apk|ps1|vbs)$/i;
-const MAX_UPLOAD_BYTES = 8 * 1024 * 1024;
+// Sent as base64 (4/3 larger) inside a body capped at 4.5MB, so 3MB is the
+// most that can actually arrive. ponytail: direct-to-storage signed uploads if bigger files are needed.
+const MAX_UPLOAD_BYTES = 3 * 1024 * 1024;
 
 const cleanAttachments = (raw: unknown): Attachment[] | undefined => {
   if (!Array.isArray(raw)) return undefined;
@@ -1774,7 +1800,7 @@ app.post("/api/upload", async (req, res) => {
   }
   const [, mime, base64] = parsed;
   if (base64.length * 0.75 > MAX_UPLOAD_BYTES) {
-    return res.status(413).json({ error: "File too large. Maximum size is 8MB." });
+    return res.status(413).json({ error: "File too large. Maximum size is 3MB." });
   }
   if (!supabaseEnabled()) {
     return res.status(503).json({ error: "File uploads need storage configured." });
@@ -1895,15 +1921,15 @@ app.post("/api/students/add-xp", (req, res) => {
   if (!requester) {
     return res.status(401).json({ error: "Sign in required." });
   }
-  if (requester.role !== "teacher" && requester.id !== studentId) {
-    return res.status(403).json({ error: "You can only award XP to yourself." });
+  // Teachers only. A student could once name their own id here and mint
+  // 1000 XP per call; students earn XP only through lessons, tasks and check-ins.
+  if (requester.role !== "teacher") {
+    return res.status(403).json({ error: "Only a teacher can change XP." });
   }
-  if (requester.role === "teacher") {
-    const mine = classIdsFor(db, requester);
-    const target = db.students.find(s => s.id === studentId);
-    if (target && !target.joinedClasses.some(id => mine.has(id))) {
-      return res.status(403).json({ error: "You can only change XP for students in your classes." });
-    }
+  const mine = classIdsFor(db, requester);
+  const target = db.students.find(s => s.id === studentId);
+  if (target && !target.joinedClasses.some(id => mine.has(id))) {
+    return res.status(403).json({ error: "You can only change XP for students in your classes." });
   }
   if (!Number.isFinite(xpAmount)) {
     return res.status(400).json({ error: "xpAmount must be a finite number." });

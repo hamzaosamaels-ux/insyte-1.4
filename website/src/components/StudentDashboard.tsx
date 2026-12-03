@@ -41,7 +41,6 @@ interface StudentDashboardProps {
   notifications: AppNotification[];
   onLogOut: () => void;
   onSendMessage: (classId: string, text: string) => void;
-  onAddXp: (xpAmount: number) => void;
   onMarkLessonRead: (lessonId: string) => void;
   // Auto-graded types send raw answers/pairing; the server scores them and
   // returns the awarded XP, so the client never decides its own reward.
@@ -77,7 +76,6 @@ export const StudentDashboard: React.FC<StudentDashboardProps> = ({
   notifications,
   onLogOut,
   onSendMessage,
-  onAddXp,
   onMarkLessonRead,
   onSubmitTask,
   onLeaveClass,

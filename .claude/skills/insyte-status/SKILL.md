@@ -11,7 +11,7 @@ never report a check you didn't actually run.
 ## 1. Live services
 
 ```bash
-curl -s https://insyte-14-production.up.railway.app/api/health
+curl -s https://insyte-1-4.vercel.app/api/health
 curl -s -o /dev/null -w "vercel: %{http_code}\n" https://insyte-1-4.vercel.app
 ```
 
@@ -48,7 +48,7 @@ note in the repo's CLAUDE.md. For visual work, render and inspect computed style
 ## 4. Data sanity
 
 ```bash
-curl -s https://insyte-14-production.up.railway.app/api/data \
+curl -s https://insyte-1-4.vercel.app/api/data \
   | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);console.log('students',j.students.length,'teachers',j.teachers.length,'classes',j.classes.length,'lessons',j.lessons.length,'tasks',j.tasks.length)})"
 ```
 
@@ -61,7 +61,7 @@ happened, so treat any gap as urgent rather than a rounding error.
 Confirm the public endpoint isn't handing out secrets:
 
 ```bash
-curl -s https://insyte-14-production.up.railway.app/api/data \
+curl -s https://insyte-1-4.vercel.app/api/data \
   | node -e "let d='';process.stdin.on('data',c=>d+=c).on('end',()=>{const j=JSON.parse(d);const leaked=j.classes.filter(c=>c.code);console.log('classes exposing a join code to an anonymous caller:',leaked.length)})"
 ```
 

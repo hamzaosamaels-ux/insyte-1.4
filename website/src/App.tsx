@@ -410,23 +410,6 @@ const refreshPublic = (initial = false) => {
       .catch((err) => console.error("Error sending chat message:", err));
   };
 
-  // Award study XP points and calculate level ups
-  const handleAddXp = (xpAmount: number) => {
-    if (!currentUser || currentUser.role !== "student") return;
-
-    fetch(api("/api/students/add-xp"), {
-      method: "POST",
-      headers: authHeaders(true),
-      body: JSON.stringify({ studentId: currentUser.id, xpAmount })
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        setStudents(data.allStudents);
-        setCurrentUser(data.student);
-      })
-      .catch((err) => console.error("Error rewarding study XP:", err));
-  };
-
   // Mark a lesson read — server enforces the lesson's XP reward is only ever
   // awarded once per lesson per student, no matter how many times this gets called.
   const handleMarkLessonRead = (lessonId: string) => {
@@ -793,7 +776,6 @@ const refreshPublic = (initial = false) => {
         notifications={myNotifications}
         onLogOut={handleLogOut}
         onSendMessage={handleSendMessage}
-        onAddXp={handleAddXp}
         onMarkLessonRead={handleMarkLessonRead}
         onSubmitTask={handleSubmitTask}
         onLeaveClass={handleLeaveClass}
